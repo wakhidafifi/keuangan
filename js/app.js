@@ -4,7 +4,7 @@ import { fetchPrices, searchCoins, POPULAR_COINS } from './prices.js';
 import { buildXlsx } from './xlsx.js';
 import { barList, monthlyBars, trendLine, installChartHandlers } from './charts.js';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 const PRICE_MAX_AGE = 15 * 60 * 1000;
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -378,7 +378,8 @@ function viewMore() {
       <button class="danger" data-action="wipe-all">Hapus semua data</button>
     </section>
 
-    <p class="footnote">Keuangan ${APP_VERSION} · data tidak dikirim ke mana pun. Hanya nama koin yang dikirim ke CoinGecko untuk mengambil harga.</p>`;
+    <p class="footnote">Keuangan ${APP_VERSION} · data tidak dikirim ke mana pun. Hanya nama koin yang dikirim ke CoinGecko untuk mengambil harga.</p>
+    <p class="copyright">Copyright by warclorf</p>`;
 }
 
 async function showStorageInfo() {

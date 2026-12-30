@@ -35,7 +35,7 @@ Kode di repository publik hanya berisi aplikasinya. Data keuangan Anda tidak per
 ```bash
 node tools/serve.mjs      # http://localhost:8080
 npm test                  # tes logika dan ekspor Excel
-node tools/make-icons.mjs # membuat ulang ikon
+node tools/make-icons.mjs # membuat ulang ikon dari icons/source.png
 ```
 
 `serve.mjs` juga mencetak alamat LAN, sehingga aplikasi bisa dicoba dari HP di Wi-Fi yang sama. Lewat HTTP biasa seperti ini, aplikasi belum bisa dipasang atau dipakai offline.
