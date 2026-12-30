@@ -4,7 +4,7 @@ import { fetchPrices, searchCoins, POPULAR_COINS } from './prices.js';
 import { buildXlsx } from './xlsx.js';
 import { barList, monthlyBars, trendLine, installChartHandlers } from './charts.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
 const PRICE_MAX_AGE = 15 * 60 * 1000;
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -379,6 +379,7 @@ function viewMore() {
     </section>
 
     <p class="footnote">Keuangan ${APP_VERSION} · data tidak dikirim ke mana pun. Hanya nama koin yang dikirim ke CoinGecko untuk mengambil harga.</p>
+    <div class="center"><button data-action="check-update">Periksa update</button></div>
     <p class="copyright">Copyright by warclorf</p>`;
 }
 
@@ -912,6 +913,15 @@ async function onAction(el) {
     case 'backup-json': return backupJson();
     case 'restore-json': return $('#restore-file').click();
     case 'wipe-all': return wipeAll();
+    case 'check-update': {
+      if (!navigator.onLine) return toast('Memeriksa update butuh internet');
+      if (!swRegistration) return toast('Update hanya bisa diperiksa dari aplikasi yang terpasang (HTTPS)');
+      el.disabled = true;
+      try {
+        if (await checkForUpdate()) return toast('Versi baru ditemukan. Ketuk tulisan hijau di atas untuk memakainya.');
+        return toast(`Sudah versi terbaru (${APP_VERSION})`);
+      } finally { el.disabled = false; }
+    }
     case 'del-category': {
       const cats = structuredClone(categories());
       const kind = el.dataset.kind;
@@ -1010,20 +1020,39 @@ function installEvents() {
   installChartHandlers();
 }
 
+let swRegistration = null;
+
+function offerUpdate(worker) {
+  const bar = $('#update');
+  bar.hidden = false;
+  bar.onclick = () => { bar.textContent = 'Memuat versi baru…'; worker.postMessage('skipWaiting'); };
+}
+
+// Asks the server for a newer version. Resolves to true when one is
+// downloading or waiting; the banner then offers it.
+async function checkForUpdate() {
+  if (!swRegistration) return false;
+  try { await swRegistration.update(); } catch { return false; }
+  return !!(swRegistration.installing || swRegistration.waiting);
+}
+
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
   // On the first visit there is nothing to update from.
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then((reg) => {
+    swRegistration = reg;
+    // A version found earlier, e.g. while the app sat in the background, waits here.
+    if (reg.waiting && hadController) offerUpdate(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const worker = reg.installing;
       worker?.addEventListener('statechange', () => {
-        if (worker.state === 'installed' && hadController) {
-          const bar = $('#update');
-          bar.hidden = false;
-          bar.onclick = () => worker.postMessage('skipWaiting');
-        }
+        if (worker.state === 'installed' && hadController) offerUpdate(worker);
       });
+    });
+    // Coming back from Recents is no page load, so the browser would not look by itself.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') checkForUpdate();
     });
   }).catch((e) => console.warn('service worker', e));
   let reloaded = false;

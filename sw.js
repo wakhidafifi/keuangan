@@ -1,6 +1,6 @@
 // Keeps the app's own files on the phone so it opens without internet.
 // Bump VERSION with every change to any file below.
-const VERSION = 'keuangan-1.2.0';
+const VERSION = 'keuangan-1.2.1';
 const FILES = [
   './',
   'index.html',
