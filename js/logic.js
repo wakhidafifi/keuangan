@@ -18,7 +18,7 @@ export function assetType(id) {
 export const DEFAULT_CATEGORIES = {
   expense: [
     'Makan & Minum', 'Transportasi', 'Belanja', 'Tagihan & Utilitas', 'Rumah Tangga',
-    'Kesehatan', 'Pendidikan', 'Hiburan', 'Keluarga', 'Sedekah & Zakat', 'Cicilan', 'Lainnya',
+    'Kesehatan', 'Pendidikan', 'Hiburan', 'Keluarga', 'Sedekah & Zakat', 'Cicilan', 'Biaya Admin Bank', 'Lainnya',
   ],
   income: ['Gaji', 'Bonus', 'Usaha', 'Investasi', 'Hadiah', 'Lainnya'],
 };
@@ -106,6 +106,39 @@ export function dueOccurrences(rule, today) {
 export function scheduleText(rule) {
   if (rule.freq === 'yearly') return `Setiap ${rule.day} ${MONTHS[rule.month - 1]}`;
   return `Setiap tanggal ${rule.day}${rule.day > 28 ? ' (atau akhir bulan)' : ''}`;
+}
+
+// ---------- monthly admin fee of a savings account ----------
+
+export const ADMIN_CATEGORY = 'Biaya Admin Bank';
+
+// The recurring rule that takes a savings account's monthly admin fee, or
+// null for no fee. It is an ordinary rule (feeFor marks whose fee it is), so
+// it shows under Rutin and moves the balance like any other.
+// A new fee starts tomorrow: the balance just typed already reflects what the
+// bank has taken so far. Moving the day never takes a second fee in a month
+// that already had one.
+export function adminFeeRule(asset, fee, day, existing, today, id, now) {
+  if (!(fee > 0)) return null;
+  let startDate = existing?.startDate ?? addDays(today, 1);
+  if (existing && existing.day !== day && existing.lastGenerated) {
+    const nextMonth = `${addMonths(ymOf(existing.lastGenerated), 1)}-01`;
+    if (nextMonth > startDate) startDate = nextMonth;
+  }
+  return {
+    ...(existing ?? { id, createdAt: now, lastGenerated: null, active: true, endDate: null }),
+    kind: 'expense',
+    name: `Admin ${asset.name}`,
+    amount: fee,
+    category: existing?.category ?? ADMIN_CATEGORY,
+    freq: 'monthly',
+    day,
+    month: 1,
+    startDate,
+    assetId: asset.id,
+    feeFor: asset.id,
+    updatedAt: now,
+  };
 }
 
 // ---------- transactions and balances ----------

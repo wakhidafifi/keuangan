@@ -41,6 +41,39 @@ test('nextOccurrence', () => {
   assert.equal(L.nextOccurrence(monthly({ endDate: '2026-06-30' }), '2026-12-29'), null);
 });
 
+test('a new admin fee starts tomorrow and is taken monthly from the account', () => {
+  const bca = { id: 'bca', name: 'BCA' };
+  const r = L.adminFeeRule(bca, 10000, 28, null, '2026-12-30', 'r1', 1);
+  assert.equal(r.startDate, '2026-12-31');
+  assert.equal(r.name, 'Admin BCA');
+  assert.equal(r.category, L.ADMIN_CATEGORY);
+  assert.equal(r.kind, 'expense');
+  assert.equal(r.assetId, 'bca');
+  assert.equal(r.feeFor, 'bca');
+  assert.deepEqual(L.dueOccurrences(r, '2026-12-30'), [], 'not today: the typed balance already has it');
+  assert.deepEqual(L.dueOccurrences(r, '2027-02-28'), ['2027-01-28', '2027-02-28']);
+  const endOfMonth = L.adminFeeRule(bca, 10000, 31, null, '2026-12-30', 'r1', 1);
+  assert.deepEqual(L.dueOccurrences(endOfMonth, '2027-02-28'), ['2026-12-31', '2027-01-31', '2027-02-28']);
+});
+
+test('editing an admin fee keeps its history and never takes it twice in a month', () => {
+  const bca = { id: 'bca', name: 'BCA Utama' };
+  const old = { ...L.adminFeeRule({ id: 'bca', name: 'BCA' }, 10000, 25, null, '2026-10-01', 'r1', 1), lastGenerated: '2026-12-25', active: false, category: 'Bank' };
+  const r = L.adminFeeRule(bca, 15000, 28, old, '2026-12-30', 'x', 2);
+  assert.equal(r.id, 'r1');
+  assert.equal(r.amount, 15000);
+  assert.equal(r.name, 'Admin BCA Utama');
+  assert.equal(r.lastGenerated, '2026-12-25');
+  assert.equal(r.active, false, 'a pause made under Rutin stays');
+  assert.equal(r.category, 'Bank', 'a category changed under Rutin stays');
+  assert.equal(r.startDate, '2027-01-01');
+  assert.deepEqual(L.occurrences(r, r.lastGenerated, '2027-01-31'), ['2027-01-28']);
+  const sameDay = L.adminFeeRule(bca, 15000, 25, old, '2026-12-30', 'x', 2);
+  assert.equal(sameDay.startDate, old.startDate);
+  assert.equal(L.adminFeeRule(bca, 0, 25, old, '2026-12-30', 'x', 2), null);
+  assert.equal(L.adminFeeRule(bca, NaN, 25, null, '2026-12-30', 'x', 2), null);
+});
+
 test('balanceChanges for create, edit, move and delete', () => {
   const t = { kind: 'expense', amount: 50000, assetId: 'a' };
   assert.deepEqual(L.balanceChanges(null, t), { a: -50000 });

@@ -4,7 +4,7 @@ import { fetchPrices, searchCoins, POPULAR_COINS } from './prices.js';
 import { buildXlsx } from './xlsx.js';
 import { barList, monthlyBars, trendLine, installChartHandlers } from './charts.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 const PRICE_MAX_AGE = 15 * 60 * 1000;
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -234,7 +234,10 @@ function txRow(t, showDate = true) {
 function assetDetail(a) {
   const p = state.settings.prices;
   switch (a.type) {
-    case 'tabungan': return 'Saldo';
+    case 'tabungan': {
+      const fee = feeRuleOf(a.id);
+      return fee?.active ? `Saldo · admin ${L.fmtIDR(fee.amount)}/bulan, tgl ${fee.day}` : 'Saldo';
+    }
     case 'emas': {
       const auto = !(a.priceMode === 'manual' && a.manualPrice > 0) && p?.gold?.idrPerOz > 0;
       return `${L.fmtQty(a.grams, 4)} gram × ${L.fmtIDR(L.goldPerGram(a, p, premium()))}/g${auto ? '' : ' (manual)'}`;
@@ -449,6 +452,23 @@ function assetTypePicker() {
   </div><div class="actions"><span class="spacer"></span><button type="button" data-action="close-sheet">Batal</button></div></div>`;
 }
 
+const feeRuleOf = (assetId) => state.recurring.find((r) => r.feeFor === assetId) ?? null;
+
+function adminFeeFields(asset) {
+  const rule = asset ? feeRuleOf(asset.id) : null;
+  const today = L.todayISO();
+  let hint = `Dipotong otomatis dari saldo setiap bulan, tercatat sebagai pengeluaran ${L.ADMIN_CATEGORY}. Isi tanggal 31 untuk akhir bulan. Kosongkan bila tidak ada potongan.`;
+  if (rule && !rule.active) hint = 'Potongan ini sedang dijeda di menu Rutin.';
+  else if (rule) {
+    const next = L.nextOccurrence(rule, rule.lastGenerated ?? L.addDays(today, -1));
+    if (next) hint = `Potongan berikutnya ${L.fmtDate(next)}. Kosongkan untuk berhenti memotong; potongan yang sudah tercatat tetap disimpan.`;
+  }
+  return `<div class="row2">
+      ${field('Admin per bulan (Rp)', moneyInput('adminFee', rule?.amount ?? NaN))}
+      ${field('Tanggal potong', `<input type="number" name="adminDay" min="1" max="31" inputmode="numeric" value="${rule?.day ?? 1}">`)}
+    </div><p class="muted small field-hint">${hint}</p>`;
+}
+
 function assetForm(a, type) {
   const t = a?.type ?? type;
   const x = a ?? {};
@@ -456,7 +476,8 @@ function assetForm(a, type) {
   switch (t) {
     case 'tabungan':
       fields = field('Nama', `<input name="name" maxlength="60" value="${esc(x.name)}" placeholder="mis. BCA, BRI, Dompet" required>`)
-        + field('Saldo saat ini (Rp)', moneyInput('balance', x.balance ?? NaN, true), 'Transaksi yang dikaitkan ke tabungan ini akan mengubah saldonya.');
+        + field('Saldo saat ini (Rp)', moneyInput('balance', x.balance ?? NaN, true), 'Transaksi yang dikaitkan ke tabungan ini akan mengubah saldonya.')
+        + adminFeeFields(a);
       break;
     case 'emas':
       fields = field('Nama', `<input name="name" maxlength="60" value="${esc(x.name ?? '')}" placeholder="mis. Antam 10 gram" required>`)
@@ -519,7 +540,7 @@ function ruleForm(r) {
     </div>
     ${accountSelect(x.assetId, 'Saldo tabungan ini ikut berubah setiap kali tercatat.')}
     <label class="radio"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}> Aktif</label>
-    <p class="muted small">Bila tanggal mulai sudah lewat, transaksi untuk tanggal-tanggal yang terlewat ikut dicatat.</p>
+    <p class="muted small">${x.feeFor ? `Ini potongan admin tabungan ${esc(assetName(x.feeFor))}; jumlah dan tanggalnya juga bisa diubah dari menu Aset.` : 'Bila tanggal mulai sudah lewat, transaksi untuk tanggal-tanggal yang terlewat ikut dicatat.'}</p>
     ${actions(r ? 'delete-rule' : '', r?.id)}
   </form>`;
 }
@@ -616,8 +637,23 @@ async function submitAsset(form) {
       a.value = money('value') ?? 0;
   }
   if (!a.name && type !== 'saham') return toast('Isi nama aset');
-  await db.put('assets', a);
+  if (type === 'tabungan') {
+    const fee = L.parseMoney(v.adminFee);
+    const day = Number(v.adminDay);
+    if (fee > 0 && !(Number.isInteger(day) && day >= 1 && day <= 31)) return toast('Tanggal potong harus 1 sampai 31');
+    const old = feeRuleOf(a.id);
+    const rule = L.adminFeeRule(a, fee, day, old, L.todayISO(), newId(), Date.now());
+    if (rule && !categories().expense.includes(rule.category)) {
+      const cats = structuredClone(categories());
+      cats.expense.splice(Math.max(0, cats.expense.length - 1), 0, rule.category);
+      await saveSetting('categories', cats);
+    }
+    await db.saveAssetWithFee(a, rule, old?.id);
+  } else {
+    await db.put('assets', a);
+  }
   await reloadData();
+  await runRecurring();
   await persistStorage();
   closeSheet();
   toast(old ? 'Aset diubah' : 'Aset ditambahkan');
@@ -820,8 +856,9 @@ async function onAction(el) {
     case 'edit-asset': return openSheet(assetForm(state.assets.find((a) => a.id === id)));
     case 'delete-asset': {
       const linked = state.transactions.filter((t) => t.assetId === id).length;
-      if (!confirm(`Hapus aset ini?${linked ? ` ${linked} transaksi yang terkait tetap disimpan.` : ''}`)) return;
-      await db.remove('assets', id);
+      const feeRules = state.recurring.filter((r) => r.feeFor === id).map((r) => r.id);
+      if (!confirm(`Hapus aset ini?${feeRules.length ? ' Potongan admin bulanannya ikut berhenti.' : ''}${linked ? ` ${linked} transaksi yang terkait tetap disimpan.` : ''}`)) return;
+      await db.deleteAsset(id, feeRules);
       await reloadData();
       closeSheet(); render(); scheduleSnapshot();
       return toast('Aset dihapus');

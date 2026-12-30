@@ -110,6 +110,24 @@ export function recordRecurring(rule, txs) {
   });
 }
 
+// Saves a savings account with its admin fee rule: feeRule to keep, or
+// removeRuleId to drop the old one (its recorded fees stay).
+export function saveAssetWithFee(asset, feeRule, removeRuleId) {
+  return run(['assets', 'recurring'], async (s) => {
+    await wait(s.assets.put(asset));
+    if (feeRule) await wait(s.recurring.put(feeRule));
+    else if (removeRuleId) await wait(s.recurring.delete(removeRuleId));
+  });
+}
+
+// Deletes an asset and the fee rules that belong to it.
+export function deleteAsset(id, ruleIds) {
+  return run(['assets', 'recurring'], async (s) => {
+    await wait(s.assets.delete(id));
+    for (const r of ruleIds) await wait(s.recurring.delete(r));
+  });
+}
+
 export async function exportAll() {
   const data = {};
   for (const s of STORES) data[s] = await getAll(s);
