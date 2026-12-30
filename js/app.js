@@ -4,7 +4,7 @@ import { fetchPrices, searchCoins, POPULAR_COINS } from './prices.js';
 import { buildXlsx } from './xlsx.js';
 import { barList, monthlyBars, trendLine, installChartHandlers } from './charts.js';
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.4.0';
 const PRICE_MAX_AGE = 15 * 60 * 1000;
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -415,7 +415,7 @@ function viewMore() {
       <button class="danger" data-action="wipe-all">Hapus semua data</button>
     </section>
 
-    <p class="footnote">Keuangan ${APP_VERSION} · data tidak dikirim ke mana pun. Hanya nama koin yang dikirim ke CoinGecko untuk mengambil harga.</p>
+    <p class="footnote">Uangku ${APP_VERSION} · data tidak dikirim ke mana pun. Hanya nama koin yang dikirim ke CoinGecko untuk mengambil harga.</p>
     <div class="center"><button data-action="check-update">Periksa update</button></div>
     <p class="copyright">Copyright by warclorf</p>`;
 }
@@ -841,14 +841,14 @@ function workbook() {
 }
 
 function exportXlsx() {
-  download(buildXlsx(workbook()), `keuangan-${L.todayISO()}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  download(buildXlsx(workbook()), `uangku-${L.todayISO()}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   toast('File Excel tersimpan di folder Download');
 }
 
 async function backupJson() {
   const data = await db.exportAll();
   const json = JSON.stringify({ app: 'keuangan', format: 1, exportedAt: new Date().toISOString(), data }, null, 1);
-  download(new TextEncoder().encode(json), `keuangan-backup-${L.todayISO()}.json`, 'application/json');
+  download(new TextEncoder().encode(json), `uangku-backup-${L.todayISO()}.json`, 'application/json');
   await saveSetting('lastBackupAt', Date.now());
   render();
   toast('Backup tersimpan di folder Download');
@@ -858,7 +858,7 @@ async function restoreJson(file) {
   let parsed;
   try { parsed = JSON.parse(await file.text()); } catch { return toast('File ini bukan backup yang valid'); }
   const d = parsed?.data;
-  if (parsed?.app !== 'keuangan' || !d || !db.STORES.every((s) => Array.isArray(d[s] ?? []))) return toast('File ini bukan backup aplikasi Keuangan');
+  if (parsed?.app !== 'keuangan' || !d || !db.STORES.every((s) => Array.isArray(d[s] ?? []))) return toast('File ini bukan backup aplikasi Uangku');
   const n = (d.transactions ?? []).length;
   if (!confirm(`Pulihkan backup dari ${parsed.exportedAt?.slice(0, 10) ?? '?'}? Isinya ${(d.assets ?? []).length} aset dan ${n} transaksi. Semua data di HP ini sekarang akan diganti.`)) return;
   await db.replaceAll(d);

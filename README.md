@@ -1,4 +1,4 @@
-# Keuangan Pribadi
+# Uangku
 
 Aplikasi untuk mencatat aset (tabungan, emas, saham, kripto, lainnya), penghasilan dan pengeluaran rutin, serta pengeluaran harian. Bentuknya PWA, yaitu aplikasi web yang dipasang ke layar utama HP. Aplikasi ini bisa dipakai tanpa internet.
 

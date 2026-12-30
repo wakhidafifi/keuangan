@@ -1,6 +1,6 @@
 {
-  "name": "Keuangan Pribadi",
-  "short_name": "Keuangan",
+  "name": "Uangku",
+  "short_name": "Uangku",
   "description": "Catat aset, penghasilan rutin dan pengeluaran. Data tersimpan di HP sendiri.",
   "lang": "id",
   "start_url": "./#beranda",

@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'icons');
 const MASKABLE_BG = [255, 255, 255];
-const SAFE_DIAMETER = 0.76; // of the size; the safe zone is a circle of 0.80
+const SAFE_DIAMETER = 0.60; // of the size; the safe zone is a circle of 0.80
 
 function decode(buf) {
   if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG');

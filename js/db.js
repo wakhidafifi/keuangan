@@ -2,6 +2,7 @@
 // the savings balance it moves happens in one database transaction.
 import { balanceChanges } from './logic.js';
 
+// Kept from the app's first name: renaming it would leave the saved data behind.
 const DB_NAME = 'keuangan';
 const DB_VERSION = 1;
 export const STORES = ['assets', 'transactions', 'recurring', 'snapshots', 'settings'];
