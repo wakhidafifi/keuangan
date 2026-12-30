@@ -153,3 +153,14 @@ test('formatting', () => {
   assert.equal(L.scheduleText({ freq: 'yearly', day: 1, month: 1 }), 'Setiap 1 Januari');
   assert.equal(L.scheduleText({ freq: 'monthly', day: 1 }), 'Setiap tanggal 1');
 });
+
+test('maskAmounts hides every Rupiah amount, keeps its sign, and nothing else', () => {
+  assert.equal(L.maskAmounts(`Total ${L.fmtIDR(117499579)}`), 'Total Rp •••••');
+  assert.equal(L.maskAmounts(L.fmtSignedIDR(-2500)), '−Rp •••••');
+  assert.equal(L.maskAmounts(L.fmtSignedIDR(53149579)), '+Rp •••••');
+  assert.equal(L.maskAmounts(L.fmtIDR(-3000)), '-Rp •••••');
+  assert.equal(L.maskAmounts(L.fmtIDR(0)), 'Rp •••••');
+  assert.equal(L.maskAmounts('data-tip="November 2026\nPemasukan: Rp 12.000.000"'), 'data-tip="November 2026\nPemasukan: Rp •••••"');
+  assert.equal(L.maskAmounts('10 jt · 15% · 0,005 BTC · 2.000 gram · tgl 28'), '10 jt · 15% · 0,005 BTC · 2.000 gram · tgl 28');
+  assert.equal(L.maskAmounts('Rp 1.500.000/bulan, tgl 1'), 'Rp •••••/bulan, tgl 1');
+});

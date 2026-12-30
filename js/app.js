@@ -4,7 +4,7 @@ import { fetchPrices, searchCoins, POPULAR_COINS } from './prices.js';
 import { buildXlsx } from './xlsx.js';
 import { barList, monthlyBars, trendLine, installChartHandlers } from './charts.js';
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 const PRICE_MAX_AGE = 15 * 60 * 1000;
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -175,11 +175,39 @@ function currentView() {
   return VIEWS[v] ? v : 'beranda';
 }
 
+// ---------- hiding amounts (the eye in the top bar) ----------
+// Every Rupiah amount on screen comes from fmtIDR as "Rp 1.234.567", so the
+// hidden mode masks them in the HTML just before it is shown: views, sheets,
+// tooltips (data-tip) and toasts alike. Form inputs hold bare digits, so they
+// stay editable. Charts hide their value axis through the body class.
+
+const PRIVACY_KEY = 'keuangan-privacy';
+
+let amountsHidden = false;
+try { amountsHidden = localStorage.getItem(PRIVACY_KEY) === '1'; } catch { /* storage blocked */ }
+
+const mask = (html) => (amountsHidden ? L.maskAmounts(html) : html);
+
+function updatePrivacyButton() {
+  const b = $('#privacy');
+  b.setAttribute('aria-pressed', String(amountsHidden));
+  b.setAttribute('aria-label', amountsHidden ? 'Tampilkan nominal' : 'Sembunyikan nominal');
+  b.title = b.getAttribute('aria-label');
+  document.body.classList.toggle('privacy', amountsHidden);
+}
+
+function togglePrivacy() {
+  amountsHidden = !amountsHidden;
+  try { localStorage.setItem(PRIVACY_KEY, amountsHidden ? '1' : '0'); } catch { /* lasts this visit */ }
+  updatePrivacyButton();
+  render();
+}
+
 function render() {
   const v = currentView();
   const def = VIEWS[v];
   $('#title').textContent = def.title;
-  $('#view').innerHTML = def.render();
+  $('#view').innerHTML = mask(def.render());
   $('#fab').hidden = !def.fab;
   document.querySelectorAll('.tabbar a').forEach((a) => {
     if (a.dataset.view === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -357,11 +385,11 @@ function renderTxList() {
   }
   const days = new Map();
   for (const t of list) { if (!days.has(t.date)) days.set(t.date, []); days.get(t.date).push(t); }
-  el.innerHTML = [...days].map(([date, txs]) => {
+  el.innerHTML = mask([...days].map(([date, txs]) => {
     const net = txs.reduce((s, t) => s + L.txEffect(t), 0);
     return `<section class="card day"><h3>${L.fmtDate(date)} <span class="h-sub">${signed(net)}</span></h3>
       <ul class="rows">${txs.map((t) => txRow(t, false)).join('')}</ul></section>`;
-  }).join('');
+  }).join(''));
 }
 
 function viewRecurring() {
@@ -884,7 +912,7 @@ function ruleForm(r) {
 const sheet = () => $('#sheet');
 
 function openSheet(html, focusSelector) {
-  $('#sheet-body').innerHTML = html;
+  $('#sheet-body').innerHTML = mask(html);
   const dlg = sheet();
   if (!dlg.open) {
     dlg.showModal();
@@ -1407,7 +1435,7 @@ async function onSubmit(form) {
 let toastTimer;
 function toast(text) {
   const el = $('#toast');
-  el.textContent = text;
+  el.textContent = mask(text);
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
@@ -1461,6 +1489,7 @@ function installEvents() {
     updatePriceStatus();
   });
   installChartHandlers();
+  $('#privacy').addEventListener('click', togglePrivacy);
 }
 
 let swRegistration = null;
@@ -1506,6 +1535,7 @@ function registerServiceWorker() {
 
 async function boot() {
   applyTheme(currentTheme());
+  updatePrivacyButton();
   installEvents();
   await loadAll();
   if (!state.settings.categories) await saveSetting('categories', L.DEFAULT_CATEGORIES);

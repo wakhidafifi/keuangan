@@ -304,3 +304,24 @@ form.inline .field { flex: 1; margin: 0; }
 .stack2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 h3.sub { font-size: .95rem; margin: 18px 0 4px; }
 button.icon { min-height: 32px; width: 32px; padding: 0; border: 0; background: transparent; color: var(--text-2); font-size: 1.1rem; margin-left: 4px; }
+
+/* ---------- hiding amounts: the eye button ---------- */
+
+.topbar-right { display: flex; align-items: center; gap: 6px; }
+.eye {
+  width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--text); display: grid; place-items: center;
+}
+.eye:active { background: var(--surface-2); }
+.eye svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+.eye .eye-pupil { transform-origin: 12px 12px; transition: transform .25s ease; }
+/* The slash draws itself in, over a gap in the page colour so it reads on the eye. */
+.eye .eye-slash, .eye .eye-slash-gap { stroke-dasharray: 23; stroke-dashoffset: 23; transition: stroke-dashoffset .3s ease; }
+.eye .eye-slash-gap { stroke: var(--bg); stroke-width: 5; }
+.eye[aria-pressed="true"] .eye-slash, .eye[aria-pressed="true"] .eye-slash-gap { stroke-dashoffset: 0; }
+.eye[aria-pressed="true"] .eye-pupil { transform: scale(.55); }
+.eye[aria-pressed="true"] { color: var(--brand); }
+@media (prefers-reduced-motion: reduce) { .eye * { transition: none !important; } }
+
+/* Value axis labels would give the amounts away. */
+body.privacy .chart .ytick { visibility: hidden; }

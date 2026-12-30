@@ -1,6 +1,6 @@
 {
   "name": "keuangan",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "Aplikasi keuangan pribadi (PWA): aset, penghasilan rutin, pengeluaran. Data di HP sendiri.",

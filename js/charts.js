@@ -40,7 +40,7 @@ export function monthlyBars(series) {
   const bw = Math.min(16, (gw - 14) / 2);
   const grid = [0, max / 2, max].map((v) => `
     <line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid${v === 0 ? ' base' : ''}"/>
-    <text x="${L - 6}" y="${y(v) + 4}" class="tick" text-anchor="end">${fmtCompact(v)}</text>`).join('');
+    <text x="${L - 6}" y="${y(v) + 4}" class="tick ytick" text-anchor="end">${fmtCompact(v)}</text>`).join('');
   const groups = series.map((s, i) => {
     const cx = L + gw * i + gw / 2;
     const tip = `${fmtMonth(s.ym)}\nPemasukan: ${fmtIDR(s.income)}\nPengeluaran: ${fmtIDR(s.expense)}\nSelisih: ${fmtIDR(s.income - s.expense)}`;
@@ -75,7 +75,7 @@ export function trendLine(points) {
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.total).toFixed(1)}`).join('');
   const grid = [lo + pad, (lo + hi) / 2, hi - pad].map((v) => `
     <line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/>
-    <text x="${L - 6}" y="${y(v) + 4}" class="tick" text-anchor="end">${fmtCompact(v)}</text>`).join('');
+    <text x="${L - 6}" y="${y(v) + 4}" class="tick ytick" text-anchor="end">${fmtCompact(v)}</text>`).join('');
   const data = esc(JSON.stringify(points.map((p, i) => [x(i), y(p.total), `${fmtDate(p.date)}\n${fmtIDR(p.total)}`])));
   const first = points[0]; const last = points[points.length - 1];
   return `

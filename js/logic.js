@@ -387,6 +387,12 @@ export function parseQty(str) {
 
 // ---------- formatting ----------
 
+// "Rp 1.234.567" -> "Rp •••••" for the hidden-amounts mode. A sign stays: it tells
+// income from expense in a list without telling how much.
+export function maskAmounts(text) {
+  return String(text).replace(/([+\-−]?)Rp\s?\d[\d.]*(?:,\d+)?/g, '$1Rp •••••');
+}
+
 const idr = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
 const idrCompact = new Intl.NumberFormat('id-ID', { notation: 'compact', maximumFractionDigits: 1 });
 
