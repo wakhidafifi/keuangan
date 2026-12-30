@@ -1,6 +1,9 @@
 // Keeps the app's own files on the phone so it opens without internet.
 // Bump VERSION with every change to any file below.
-const VERSION = 'keuangan-1.6.0';
+// Other apps on wakhidafifi.github.io share this origin and its caches, so
+// only caches starting with PREFIX are this app's to keep or delete.
+const PREFIX = 'keuangan-';
+const VERSION = `${PREFIX}1.6.1`;
 const FILES = [
   './',
   'index.html',
@@ -24,7 +27,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key !== VERSION) await caches.delete(key);
+    for (const key of await caches.keys()) if (key.startsWith(PREFIX) && key !== VERSION) await caches.delete(key);
     await self.clients.claim();
   })());
 });
