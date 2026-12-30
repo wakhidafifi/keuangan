@@ -4,7 +4,7 @@ import { fetchPrices, searchCoins, POPULAR_COINS } from './prices.js';
 import { buildXlsx } from './xlsx.js';
 import { barList, monthlyBars, trendLine, installChartHandlers } from './charts.js';
 
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.5.0';
 const PRICE_MAX_AGE = 15 * 60 * 1000;
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -16,6 +16,7 @@ const state = {
   transactions: [],
   recurring: [],
   snapshots: [],
+  goals: [],
   settings: {},
   month: L.ymOf(L.todayISO()),
   txFilter: 'all',
@@ -31,14 +32,17 @@ const assetName = (id) => state.assets.find((a) => a.id === id)?.name ?? 'akun t
 // ---------- loading ----------
 
 async function loadAll() {
-  const [assets, transactions, recurring, snapshots, settings] = await Promise.all(db.STORES.map((s) => db.getAll(s)));
-  Object.assign(state, { assets, transactions, recurring, snapshots: snapshots.sort((a, b) => a.date.localeCompare(b.date)) });
-  state.settings = Object.fromEntries(settings.map((s) => [s.key, s.value]));
+  const all = Object.fromEntries(await Promise.all(db.STORES.map(async (s) => [s, await db.getAll(s)])));
+  Object.assign(state, {
+    assets: all.assets, transactions: all.transactions, recurring: all.recurring, goals: all.goals,
+    snapshots: all.snapshots.sort((a, b) => a.date.localeCompare(b.date)),
+  });
+  state.settings = Object.fromEntries(all.settings.map((s) => [s.key, s.value]));
 }
 
 async function reloadData() {
-  const [assets, transactions, recurring] = await Promise.all(['assets', 'transactions', 'recurring'].map((s) => db.getAll(s)));
-  Object.assign(state, { assets, transactions, recurring });
+  const [assets, transactions, recurring, goals] = await Promise.all(['assets', 'transactions', 'recurring', 'goals'].map((s) => db.getAll(s)));
+  Object.assign(state, { assets, transactions, recurring, goals });
 }
 
 async function saveSetting(key, value) {
@@ -66,6 +70,31 @@ async function runRecurring() {
     toast(`${count} transaksi rutin dicatat otomatis`);
   }
   return count;
+}
+
+// Records the goals' due auto deposits. Runs after runRecurring, so the
+// balances it checks already hold the salary of the day.
+async function runGoalAutos() {
+  const today = L.todayISO();
+  let goals = [...state.goals];
+  const changed = [];
+  let added = 0;
+  let short = 0;
+  for (const { id } of state.goals) {
+    const g = goals.find((x) => x.id === id);
+    const r = L.applyGoalAuto(g, state.assets.find((a) => a.id === g.assetId), goals, today, newId);
+    if (r.goal === g) continue;
+    goals = goals.map((x) => (x.id === id ? r.goal : x));
+    changed.push(r.goal);
+    added += r.added;
+    short += r.short;
+  }
+  if (!changed.length) return 0;
+  await db.putGoals(changed);
+  state.goals = goals;
+  if (added) toast(`${added} setoran target dicatat otomatis${short ? ', sebagian kurang karena saldo bebas tidak cukup' : ''}`);
+  else if (short) toast('Setoran target otomatis dilewati: saldo bebas tabungan tidak cukup');
+  return added;
 }
 
 // ---------- prices ----------
@@ -135,6 +164,7 @@ function scheduleSnapshot() {
 const VIEWS = {
   beranda: { title: 'Beranda', render: viewHome, fab: true },
   aset: { title: 'Aset', render: viewAssets, fab: false },
+  target: { title: 'Target', render: viewGoals, fab: false },
   transaksi: { title: 'Transaksi', render: viewTransactions, fab: true },
   rutin: { title: 'Rutin', render: viewRecurring, fab: false },
   lainnya: { title: 'Lainnya', render: viewMore, fab: false },
@@ -199,6 +229,8 @@ function viewHome() {
       <li data-action="edit-rule" data-id="${r.id}"><div><strong>${esc(r.name)}</strong><small>${L.fmtDate(next)} · ${esc(L.scheduleText(r))}</small></div>
       <span class="${r.kind === 'income' ? 'pos' : 'neg'}">${r.kind === 'income' ? '+' : '−'}${L.fmtIDR(r.amount)}</span></li>`).join('')}</ul></section>` : ''}
 
+    ${homeGoals()}
+
     <section class="card"><h2>Pengeluaran ${L.fmtMonth(ym)}</h2>
       ${sum.byCategory.length ? barList(sum.byCategory.map((c) => ({ label: c.category, value: c.amount })), '--series-2') : '<p class="muted">Belum ada pengeluaran bulan ini.</p>'}
     </section>
@@ -236,7 +268,13 @@ function assetDetail(a) {
   switch (a.type) {
     case 'tabungan': {
       const fee = feeRuleOf(a.id);
-      return fee?.active ? `Saldo · admin ${L.fmtIDR(fee.amount)}/bulan, tgl ${fee.day}` : 'Saldo';
+      const parts = ['Saldo'];
+      const rek = rekeningGoalOf(a.id);
+      const k = L.kantongTotal(a.id, state.goals);
+      if (rek) parts.push(`rekening target ${esc(rek.icon)} ${esc(rek.name)}`);
+      else if (k > 0) parts.push(`${L.fmtIDR(k)} untuk target, bebas ${L.fmtIDR((a.balance || 0) - k)}`);
+      if (fee?.active) parts.push(`admin ${L.fmtIDR(fee.amount)}/bulan, tgl ${fee.day}`);
+      return parts.join(' · ');
     }
     case 'emas': {
       const auto = !(a.priceMode === 'manual' && a.manualPrice > 0) && p?.gold?.idrPerOz > 0;
@@ -340,6 +378,263 @@ function viewRecurring() {
           <small>${!r.active ? 'Dijeda' : next ? `Berikutnya ${L.fmtDate(next)}` : 'Sudah berakhir'}</small></div>
         <span class="${r.kind === 'income' ? 'pos' : 'neg'}">${r.kind === 'income' ? '+' : '−'}${L.fmtIDR(r.amount)}</span></li>`;
     }).join('')}</ul></section>` : emptyState('Belum ada. Contoh: Gaji, setiap tanggal 1.', '', '')}`;
+}
+
+// ---------- savings goals ----------
+
+const goalOf = (id) => state.goals.find((g) => g.id === id);
+const rekeningGoalOf = (assetId) => state.goals.find((g) => g.mode === 'rekening' && !g.done && g.assetId === assetId);
+
+function goalStatus(p) {
+  switch (p.status) {
+    case 'achieved': return '<span class="pos">🎉 Tercapai</span>';
+    case 'overdue': return `<span class="neg">⏰ Lewat tanggal target · kurang ${L.fmtIDR(p.remaining)}</span>`;
+    case 'behind': return `<span class="neg">⚠ Tertinggal ${L.fmtIDR(p.behindBy)}</span> · perlu ${L.fmtIDR(p.perMonth)}/bulan`;
+    default: return `<span class="pos">✓ Sesuai jadwal</span> · perlu ${L.fmtIDR(p.perMonth)}/bulan`;
+  }
+}
+
+function goalWhere(g) {
+  const name = esc(assetName(g.assetId));
+  if (g.mode === 'rekening') return `Rekening khusus ${name}`;
+  const a = g.auto?.active && g.auto.amount > 0 ? ` · otomatis ${L.fmtIDR(g.auto.amount)} tiap tgl ${g.auto.day}` : '';
+  return `Kantong di ${name}${a}`;
+}
+
+const meter = (pct) => `<div class="meter" role="progressbar" aria-valuenow="${Math.round(pct * 100)}" aria-valuemin="0" aria-valuemax="100"><div style="width:${(pct * 100).toFixed(1)}%"></div></div>`;
+
+function goalCard(g, today) {
+  const p = L.goalPlan(g, state.assets, today);
+  const when = `${L.fmtMonth(L.ymOf(g.targetDate))}${p.monthsLeft ? ` · ${p.monthsLeft} bulan lagi` : ''}`;
+  return `<section class="card goal" data-action="goal-detail" data-id="${g.id}">
+    <div class="goal-head"><span class="goal-icon">${esc(g.icon)}</span>
+      <div><strong>${esc(g.name)}</strong><small>${when}</small></div>
+      <span class="goal-pct">${Math.floor(p.pct * 100)}%</span></div>
+    ${meter(p.pct)}
+    <div class="goal-nums"><strong>${L.fmtIDR(p.saved)}</strong><span class="muted">dari ${L.fmtIDR(g.target)}</span></div>
+    <p class="goal-status">${goalStatus(p)}</p>
+    <div class="goal-foot"><small class="muted">${goalWhere(g)}</small>
+      ${g.mode === 'kantong' && p.status !== 'achieved' ? `<button data-action="goal-entry" data-dir="in" data-id="${g.id}">+ Setor</button>` : ''}</div>
+  </section>`;
+}
+
+function viewGoals() {
+  const today = L.todayISO();
+  const open = state.goals.filter((g) => !g.done).sort((a, b) => a.targetDate.localeCompare(b.targetDate));
+  const done = state.goals.filter((g) => g.done).sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? ''));
+  const plans = open.map((g) => L.goalPlan(g, state.assets, today));
+  const target = open.reduce((s, g) => s + g.target, 0);
+  const saved = open.reduce((s, g, i) => s + Math.min(plans[i].saved, g.target), 0);
+  const needAll = plans.reduce((s, p) => s + p.perMonth, 0);
+  const surplus = L.avgMonthlySurplus(state.transactions, today);
+
+  const over = tabungan().map((a) => ({ a, k: L.kantongTotal(a.id, state.goals) })).filter(({ a, k }) => k > (a.balance || 0));
+  const warnings = over.map(({ a, k }) => `<section class="card warn">⚠ Kantong target di <strong>${esc(a.name)}</strong> (${L.fmtIDR(k)}) melebihi saldonya (${L.fmtIDR(a.balance || 0)}). Tarik sebagian dari target agar sesuai.</section>`).join('');
+
+  let budget = '';
+  if (needAll > 0 && surplus != null) {
+    const share = surplus > 0 ? Math.round((needAll / surplus) * 100) : null;
+    budget = `<p class="hero-sub">Semua target butuh ${L.fmtIDR(needAll)}/bulan${share != null ? `, ${share}% dari rata-rata sisa uang Anda (${L.fmtIDR(surplus)}/bulan)` : ''}.${share != null && share > 100 ? ' <span class="neg">⚠ Lebih besar dari sisa uang bulanan.</span>' : ''}</p>`;
+  } else if (needAll > 0) {
+    budget = `<p class="hero-sub">Semua target butuh ${L.fmtIDR(needAll)}/bulan.</p>`;
+  }
+
+  return `
+    ${open.length ? `<section class="hero"><p class="hero-label">Terkumpul untuk target</p>
+      <p class="hero-value">${L.fmtIDR(saved)}</p>
+      <p class="hero-sub">dari ${L.fmtIDR(target)} · ${target ? Math.floor((saved / target) * 100) : 0}%</p>${budget}</section>` : ''}
+    ${warnings}
+    <div class="toolbar"><button class="primary" data-action="add-goal">+ Tambah target</button></div>
+    ${open.length ? open.map((g) => goalCard(g, today)).join('') : emptyState('Buat target tabungan, misalnya menikah, DP rumah, mobil atau motor. Aplikasi menghitung berapa yang perlu disisihkan tiap bulan.', '', '')}
+    ${done.length ? `<details class="card done-goals"><summary>Selesai (${done.length})</summary><ul class="rows">${done.map((g) => `
+      <li data-action="goal-detail" data-id="${g.id}"><div><strong>${esc(g.icon)} ${esc(g.name)}</strong><small>Selesai ${g.doneAt ? L.fmtDate(g.doneAt) : ''}</small></div>
+      <span class="num">${L.fmtIDR(g.target)}</span></li>`).join('')}</ul></details>` : ''}`;
+}
+
+function homeGoals() {
+  const today = L.todayISO();
+  const open = state.goals.filter((g) => !g.done).sort((a, b) => a.targetDate.localeCompare(b.targetDate)).slice(0, 3);
+  if (!open.length) return '';
+  return `<section class="card"><h2>Target</h2><ul class="rows">${open.map((g) => {
+    const p = L.goalPlan(g, state.assets, today);
+    return `<li data-action="goal-detail" data-id="${g.id}" class="goal-mini"><div><strong>${esc(g.icon)} ${esc(g.name)}</strong>${meter(p.pct)}</div>
+      <span class="num">${Math.floor(p.pct * 100)}%</span></li>`;
+  }).join('')}</ul><a class="more" href="#target">Lihat semua target</a></section>`;
+}
+
+function goalDetail(g) {
+  const today = L.todayISO();
+  const p = L.goalPlan(g, state.assets, today);
+  const asset = state.assets.find((a) => a.id === g.assetId);
+  const surplus = L.avgMonthlySurplus(state.transactions, today);
+  const rows = [
+    ['Target', L.fmtIDR(g.target)],
+    ['Tanggal target', L.fmtMonth(L.ymOf(g.targetDate))],
+    ['Terkumpul', L.fmtIDR(p.saved)],
+    ['Kurang', L.fmtIDR(p.remaining)],
+  ];
+  if (!g.done && p.status !== 'achieved') {
+    rows.push(['Perlu per bulan', p.monthsLeft ? `${L.fmtIDR(p.perMonth)} (${p.monthsLeft} bulan)` : 'tanggal target sudah lewat']);
+    if (p.expected > 0) rows.push(['Seharusnya terkumpul hari ini', L.fmtIDR(p.expected)]);
+    if (surplus > 0 && p.perMonth) rows.push(['Dari rata-rata sisa uang', `${Math.round((p.perMonth / surplus) * 100)}% (${L.fmtIDR(surplus)}/bulan)`]);
+  }
+  rows.push(['Disimpan', goalWhere(g)]);
+  if (g.mode === 'kantong' && asset && !g.done) rows.push([`Saldo bebas ${esc(asset.name)}`, L.fmtIDR(L.freeBalance(asset, state.goals))]);
+  if (g.mode === 'rekening') rows.push(['Cara menambah', 'Naikkan saldo rekening ini: catat pemasukan ke tabungan ini, atau ubah saldonya di menu Aset.']);
+
+  const entries = [...(g.entries ?? [])].sort((a, b) => b.date.localeCompare(a.date));
+  const history = g.mode === 'kantong' ? `<h3 class="sub">Riwayat</h3>${entries.length ? `<ul class="rows">${entries.map((e) => `
+      <li><div><strong>${esc(e.note || (e.amount > 0 ? 'Setoran' : 'Penarikan'))}</strong><small>${L.fmtDate(e.date)}${e.auto ? ' · otomatis' : ''}</small></div>
+      <span class="${e.amount > 0 ? 'pos' : 'neg'}">${e.amount > 0 ? '+' : '−'}${L.fmtIDR(Math.abs(e.amount))}
+        <button class="icon" data-action="goal-entry-del" data-id="${g.id}" data-entry="${e.id}" aria-label="Hapus catatan ini">×</button></span></li>`).join('')}</ul>` : '<p class="muted small">Belum ada setoran.</p>'}` : '';
+
+  return `<div class="sheet-pad">
+    <h2>${esc(g.icon)} ${esc(g.name)}</h2>
+    ${meter(p.pct)}
+    <div class="goal-nums"><strong>${L.fmtIDR(p.saved)}</strong><span class="muted">${Math.floor(p.pct * 100)}% dari ${L.fmtIDR(g.target)}</span></div>
+    ${g.done ? `<p class="goal-status">✔ Ditandai selesai ${g.doneAt ? L.fmtDate(g.doneAt) : ''}</p>` : `<p class="goal-status">${goalStatus(p)}</p>`}
+    <dl class="facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    <div class="stack2">
+      ${g.mode === 'kantong' && !g.done ? `<button class="primary" data-action="goal-entry" data-dir="in" data-id="${g.id}">+ Setor</button>
+        <button data-action="goal-entry" data-dir="out" data-id="${g.id}" ${p.saved > 0 ? '' : 'disabled'}>− Tarik</button>` : ''}
+      <button data-action="edit-goal" data-id="${g.id}">Ubah</button>
+      ${g.done ? `<button data-action="goal-reopen" data-id="${g.id}">Aktifkan lagi</button>` : `<button data-action="goal-done" data-id="${g.id}">Tandai selesai</button>`}
+    </div>
+    ${history}
+    <div class="actions"><span class="spacer"></span><button type="button" data-action="close-sheet">Tutup</button></div>
+  </div>`;
+}
+
+function needAccountSheet() {
+  return `<div class="sheet-pad"><h2>Tambahkan tabungan dulu</h2>
+    <p class="muted">Uang untuk target disimpan di tabungan: sebagai kantong di dalam tabungan yang ada, atau di rekening khusus. Tambahkan tabungan Anda di menu Aset.</p>
+    <div class="actions"><span class="spacer"></span><button type="button" data-action="close-sheet">Batal</button>
+      <button type="button" class="primary" data-action="pick-asset-type" data-type="tabungan">Tambah tabungan</button></div></div>`;
+}
+
+function goalForm(g) {
+  const today = L.todayISO();
+  const accounts = tabungan();
+  if (!accounts.length) return needAccountSheet();
+  const x = g ?? { icon: '💍', name: 'Menikah', target: NaN, targetDate: L.endOfMonth(L.addMonths(L.ymOf(today), 24)), mode: 'kantong', assetId: accounts[0].id, auto: null };
+  const kantong = x.mode === 'kantong';
+  return `<form data-form="goal" data-id="${g?.id ?? ''}">
+    <h2>${g ? 'Ubah target' : 'Target baru'}</h2>
+    <input type="hidden" name="icon" value="${esc(x.icon)}">
+    <div class="iconpick" role="group" aria-label="Ikon">${L.GOAL_PRESETS.map((pr) => `<button type="button" data-action="pick-goal-preset" data-icon="${pr.icon}" data-name="${esc(pr.name)}" aria-pressed="${pr.icon === x.icon}" aria-label="${esc(pr.name || 'Lainnya')}">${pr.icon}</button>`).join('')}</div>
+    ${field('Nama target', `<input name="name" maxlength="40" value="${esc(x.name)}" placeholder="mis. Menikah, DP Rumah" required>`)}
+    <div class="row2">
+      ${field('Jumlah target (Rp)', moneyInput('target', x.target, true))}
+      ${field('Tercapai pada', `<input type="month" name="targetMonth" value="${L.ymOf(x.targetDate)}" min="${L.ymOf(today)}" required>`)}
+    </div>
+    <div class="segmented" role="group" aria-label="Tempat menyimpan">
+      <button type="button" data-action="set-goal-mode" data-mode="kantong" aria-pressed="${kantong}">Kantong</button>
+      <button type="button" data-action="set-goal-mode" data-mode="rekening" aria-pressed="${!kantong}">Rekening khusus</button>
+    </div>
+    <input type="hidden" name="mode" value="${x.mode}">
+    ${field(`<span id="goal-asset-label">${kantong ? 'Disisihkan dari tabungan' : 'Rekening khusus target ini'}</span>`, `<select name="assetId">${accounts.map((a) => `<option value="${a.id}" ${a.id === x.assetId ? 'selected' : ''}>${esc(a.name)} · ${L.fmtIDR(a.balance || 0)}</option>`).join('')}</select>`)}
+    <p class="muted small field-hint" id="goal-mode-hint">${goalModeHint(x.mode)}</p>
+    <div id="goal-kantong" ${kantong ? '' : 'hidden'}>
+      ${g ? '' : field('Sudah terkumpul (Rp, opsional)', moneyInput('initial', NaN), 'Bagian saldo tabungan itu yang sudah Anda niatkan untuk target ini.')}
+      <div class="row2">
+        ${field('Setoran otomatis/bulan (Rp)', moneyInput('autoAmount', x.auto?.amount ?? NaN))}
+        ${field('Tanggal setor', `<input type="number" name="autoDay" min="1" max="31" inputmode="numeric" value="${x.auto?.day ?? 1}">`)}
+      </div>
+      <p class="muted small field-hint">Opsional. Disisihkan otomatis dari saldo bebas tabungan setiap bulan, mulai besok, sampai target tercapai. Kosongkan bila ingin setor manual.</p>
+    </div>
+    ${actions(g ? 'delete-goal' : '', g?.id)}
+  </form>`;
+}
+
+function goalModeHint(mode) {
+  return mode === 'rekening'
+    ? 'Seluruh saldo rekening ini dihitung sebagai tabungan target. Cocok bila Anda punya rekening terpisah untuk target ini.'
+    : 'Uang tetap di tabungan itu, hanya disisihkan (diberi label) untuk target ini. Total kantong tidak boleh melebihi saldonya.';
+}
+
+function goalEntryForm(g, dir) {
+  const asset = state.assets.find((a) => a.id === g.assetId);
+  const saved = L.goalSaved(g, state.assets);
+  const info = dir === 'in'
+    ? `Saldo bebas ${esc(asset?.name ?? 'tabungan')}: ${L.fmtIDR(L.freeBalance(asset, state.goals))} · kurang ${L.fmtIDR(Math.max(0, g.target - saved))}`
+    : `Terkumpul: ${L.fmtIDR(saved)}. Uang yang ditarik kembali menjadi saldo bebas.`;
+  return `<form data-form="goal-entry" data-id="${g.id}" data-dir="${dir}">
+    <h2>${dir === 'in' ? 'Setor ke' : 'Tarik dari'} ${esc(g.icon)} ${esc(g.name)}</h2>
+    ${field('Jumlah (Rp)', moneyInput('amount', NaN, true), info)}
+    ${field('Tanggal', `<input type="date" name="date" value="${L.todayISO()}" required>`)}
+    ${field('Catatan (opsional)', `<input name="note" maxlength="60" placeholder="${dir === 'in' ? 'mis. bonus akhir tahun' : 'mis. bayar DP gedung'}">`)}
+    ${actions('', '')}
+  </form>`;
+}
+
+async function submitGoal(form) {
+  const v = formValues(form);
+  const today = L.todayISO();
+  const old = goalOf(form.dataset.id);
+  const target = L.parseMoney(v.target);
+  const mode = v.mode === 'rekening' ? 'rekening' : 'kantong';
+  const asset = state.assets.find((a) => a.id === v.assetId && a.type === 'tabungan');
+  if (!v.name.trim()) return toast('Isi nama target');
+  if (!(target > 0)) return toast('Isi jumlah target');
+  if (!/^\d{4}-\d{2}$/.test(v.targetMonth)) return toast('Pilih bulan target');
+  if (!asset) return toast('Pilih tabungannya');
+  const targetDate = L.endOfMonth(v.targetMonth);
+  if (!old && targetDate < today) return toast('Bulan target sudah lewat');
+
+  const rek = rekeningGoalOf(asset.id);
+  if (rek && rek.id !== old?.id) return toast(`${asset.name} sudah menjadi rekening khusus target ${rek.name}`);
+  if (mode === 'rekening' && L.kantongTotal(asset.id, state.goals, old?.id) > 0) return toast(`${asset.name} sudah berisi kantong target lain. Pilih rekening lain atau pakai Kantong.`);
+
+  const goal = {
+    ...(old ?? { id: newId(), startDate: today, entries: [], done: false, createdAt: Date.now() }),
+    name: v.name.trim(), icon: v.icon || '🎯', target, targetDate, mode, assetId: asset.id, updatedAt: Date.now(),
+  };
+  if (mode === 'kantong') {
+    const initial = L.parseMoney(v.initial);
+    const free = L.freeBalance(asset, state.goals, old?.id);
+    const holding = L.goalSaved({ ...goal, mode: 'kantong' }, []) + (initial > 0 ? initial : 0);
+    const movesMoney = !old || old.mode !== 'kantong' || old.assetId !== asset.id || initial > 0;
+    if (movesMoney && holding > free) return toast(`Saldo bebas ${asset.name} hanya ${L.fmtIDR(free)}`);
+    if (initial > 0) goal.entries = [...goal.entries, { id: newId(), date: today, amount: initial, note: 'Sudah terkumpul' }];
+    const autoAmount = L.parseMoney(v.autoAmount);
+    const autoDay = Number(v.autoDay);
+    if (autoAmount > 0 && !(Number.isInteger(autoDay) && autoDay >= 1 && autoDay <= 31)) return toast('Tanggal setor harus 1 sampai 31');
+    goal.auto = L.goalAutoSettings(old?.auto, autoAmount, autoDay, today);
+  } else {
+    goal.auto = null;
+  }
+  await db.put('goals', goal);
+  state.goals = await db.getAll('goals');
+  await runGoalAutos();
+  await persistStorage();
+  closeSheet();
+  toast(old ? 'Target diubah' : 'Target dibuat');
+  render();
+}
+
+async function submitGoalEntry(form) {
+  const g = goalOf(form.dataset.id);
+  const v = formValues(form);
+  const amount = L.parseMoney(v.amount);
+  if (!g) return;
+  if (!(amount > 0)) return toast('Isi jumlah lebih dari 0');
+  if (!L.isISODate(v.date)) return toast('Tanggal tidak valid');
+  const asset = state.assets.find((a) => a.id === g.assetId);
+  const saved = L.goalSaved(g, state.assets);
+  if (form.dataset.dir === 'in') {
+    const free = L.freeBalance(asset, state.goals);
+    if (amount > free) return toast(`Saldo bebas ${asset?.name ?? 'tabungan'} hanya ${L.fmtIDR(free)}`);
+  } else if (amount > saved) {
+    return toast(`Yang terkumpul hanya ${L.fmtIDR(saved)}`);
+  }
+  const entry = { id: newId(), date: v.date, amount: form.dataset.dir === 'in' ? amount : -amount, note: v.note.trim() };
+  const goal = { ...g, entries: [...(g.entries ?? []), entry], updatedAt: Date.now() };
+  await db.put('goals', goal);
+  state.goals = await db.getAll('goals');
+  const p = L.goalPlan(goal, state.assets, L.todayISO());
+  openSheet(goalDetail(goal));
+  toast(p.status === 'achieved' && form.dataset.dir === 'in' ? `🎉 Target ${goal.name} tercapai!` : (form.dataset.dir === 'in' ? 'Setoran dicatat' : 'Penarikan dicatat'));
+  render();
 }
 
 // ---------- colour themes ----------
@@ -833,6 +1128,30 @@ function workbook() {
       rows: state.recurring.map((r) => [r.name, kind(r.kind), r.amount, r.category, L.scheduleText(r), r.startDate, r.endDate, r.assetId ? assetName(r.assetId) : '', r.active ? 'Ya' : 'Tidak']),
     },
     {
+      name: 'Target',
+      columns: [
+        { header: 'Target', width: 22 }, { header: 'Jumlah target (Rp)', width: 18, type: 'money' }, { header: 'Terkumpul (Rp)', width: 16, type: 'money' },
+        { header: 'Kurang (Rp)', width: 16, type: 'money' }, { header: 'Persen', width: 8, type: 'number' }, { header: 'Bulan target', width: 15 },
+        { header: 'Perlu per bulan (Rp)', width: 18, type: 'money' }, { header: 'Status', width: 16 }, { header: 'Disimpan', width: 18 },
+        { header: 'Tabungan', width: 16 }, { header: 'Setoran otomatis (Rp)', width: 18, type: 'money' }, { header: 'Dibuat', width: 12, type: 'date' },
+      ],
+      rows: state.goals.map((g) => {
+        const p = L.goalPlan(g, state.assets, today);
+        const status = g.done ? 'Selesai' : { achieved: 'Tercapai', overdue: 'Lewat tanggal', behind: 'Tertinggal', ontrack: 'Sesuai jadwal' }[p.status];
+        return [
+          `${g.icon} ${g.name}`, g.target, Math.round(p.saved), Math.round(p.remaining), Math.floor(p.pct * 100), L.fmtMonth(L.ymOf(g.targetDate)),
+          g.done ? null : p.perMonth, status, g.mode === 'rekening' ? 'Rekening khusus' : 'Kantong', assetName(g.assetId),
+          g.mode === 'kantong' && g.auto?.active ? g.auto.amount : null, g.startDate,
+        ];
+      }),
+    },
+    {
+      name: 'Setoran Target',
+      columns: [{ header: 'Tanggal', width: 12, type: 'date' }, { header: 'Target', width: 22 }, { header: 'Jumlah (Rp)', width: 16, type: 'money' }, { header: 'Catatan', width: 26 }, { header: 'Otomatis', width: 9 }],
+      rows: state.goals.flatMap((g) => (g.entries ?? []).map((e) => [e.date, `${g.icon} ${g.name}`, e.amount, e.note, e.auto ? 'Ya' : '']))
+        .sort((a, b) => a[0].localeCompare(b[0])),
+    },
+    {
       name: 'Riwayat Kekayaan',
       columns: [{ header: 'Tanggal', width: 12, type: 'date' }, { header: 'Kekayaan bersih (Rp)', width: 20, type: 'money' }],
       rows: state.snapshots.map((s) => [s.date, s.total]),
@@ -896,11 +1215,89 @@ async function onAction(el) {
     case 'delete-asset': {
       const linked = state.transactions.filter((t) => t.assetId === id).length;
       const feeRules = state.recurring.filter((r) => r.feeFor === id).map((r) => r.id);
-      if (!confirm(`Hapus aset ini?${feeRules.length ? ' Potongan admin bulanannya ikut berhenti.' : ''}${linked ? ` ${linked} transaksi yang terkait tetap disimpan.` : ''}`)) return;
+      const goals = state.goals.filter((g) => !g.done && g.assetId === id).length;
+      if (!confirm(`Hapus aset ini?${feeRules.length ? ' Potongan admin bulanannya ikut berhenti.' : ''}${goals ? ` ${goals} target masih memakai tabungan ini; ubah tabungannya di menu Target.` : ''}${linked ? ` ${linked} transaksi yang terkait tetap disimpan.` : ''}`)) return;
       await db.deleteAsset(id, feeRules);
       await reloadData();
       closeSheet(); render(); scheduleSnapshot();
       return toast('Aset dihapus');
+    }
+    case 'add-goal': return openSheet(goalForm(null));
+    case 'edit-goal': return openSheet(goalForm(goalOf(id)));
+    case 'goal-detail': return openSheet(goalDetail(goalOf(id)));
+    case 'goal-entry': return openSheet(goalEntryForm(goalOf(id), el.dataset.dir), 'input[name=amount]');
+    case 'pick-goal-preset': {
+      const form = el.closest('form');
+      const nameInput = form.elements.namedItem('name');
+      const presetNames = L.GOAL_PRESETS.map((p) => p.name);
+      form.elements.namedItem('icon').value = el.dataset.icon;
+      // Swap the name only while it is still a preset's, never over one typed by hand.
+      if (!nameInput.value.trim() || presetNames.includes(nameInput.value.trim())) nameInput.value = el.dataset.name;
+      form.querySelectorAll('[data-action=pick-goal-preset]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+      if (!el.dataset.name) nameInput.focus();
+      return;
+    }
+    case 'set-goal-mode': {
+      const form = el.closest('form');
+      const mode = el.dataset.mode;
+      form.elements.namedItem('mode').value = mode;
+      form.querySelectorAll('[data-action=set-goal-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+      $('#goal-kantong').hidden = mode !== 'kantong';
+      $('#goal-asset-label').textContent = mode === 'kantong' ? 'Disisihkan dari tabungan' : 'Rekening khusus target ini';
+      $('#goal-mode-hint').textContent = goalModeHint(mode);
+      return;
+    }
+    case 'goal-entry-del': {
+      const g = goalOf(id);
+      const entry = g?.entries?.find((e) => e.id === el.dataset.entry);
+      if (!entry) return;
+      const next = { ...g, entries: g.entries.filter((e) => e.id !== entry.id) };
+      if (entry.amount < 0) {
+        const asset = state.assets.find((a) => a.id === g.assetId);
+        if (asset && -entry.amount > L.freeBalance(asset, state.goals)) return toast('Saldo bebas tabungan tidak cukup untuk membatalkan penarikan ini');
+      }
+      if (!confirm(`Hapus catatan ${entry.amount > 0 ? 'setoran' : 'penarikan'} ${L.fmtIDR(Math.abs(entry.amount))} tanggal ${L.fmtDate(entry.date)}?`)) return;
+      await db.put('goals', next);
+      state.goals = await db.getAll('goals');
+      openSheet(goalDetail(next));
+      return render();
+    }
+    case 'goal-done': {
+      const g = goalOf(id);
+      const saved = L.goalSaved(g, state.assets);
+      const msg = g.mode === 'kantong' && saved > 0
+        ? `Tandai ${g.name} selesai? Kantongnya dilepas: ${L.fmtIDR(saved)} di ${assetName(g.assetId)} kembali menjadi saldo bebas. Kalau dananya sudah dipakai, catat pengeluarannya di Transaksi.`
+        : `Tandai ${g.name} selesai?`;
+      if (!confirm(msg)) return;
+      await db.put('goals', { ...g, done: true, doneAt: L.todayISO(), updatedAt: Date.now() });
+      state.goals = await db.getAll('goals');
+      closeSheet(); render();
+      return toast(`${g.name} ditandai selesai`);
+    }
+    case 'goal-reopen': {
+      const g = goalOf(id);
+      if (g.mode === 'kantong') {
+        const asset = state.assets.find((a) => a.id === g.assetId);
+        const saved = L.goalSaved(g, state.assets);
+        if (saved > L.freeBalance(asset, state.goals)) return toast(`Saldo bebas ${asset?.name ?? 'tabungan'} tidak cukup untuk kantong ${L.fmtIDR(saved)}. Tarik dulu sebagian, lalu coba lagi.`);
+      } else if (rekeningGoalOf(g.assetId)) {
+        return toast(`${assetName(g.assetId)} sudah dipakai target lain`);
+      }
+      const reopened = { ...g, done: false, doneAt: null, updatedAt: Date.now() };
+      // Deposits missed while it was finished are not made up.
+      if (reopened.auto) reopened.auto = { ...reopened.auto, lastGenerated: L.todayISO() };
+      await db.put('goals', reopened);
+      state.goals = await db.getAll('goals');
+      openSheet(goalDetail(reopened)); render();
+      return toast(`${g.name} aktif lagi`);
+    }
+    case 'delete-goal': {
+      const g = goalOf(id);
+      if (!confirm(`Hapus target ${g.name} beserta riwayat setorannya?${g.mode === 'kantong' ? ' Uangnya tetap di tabungan sebagai saldo bebas.' : ''}`)) return;
+      await db.remove('goals', id);
+      state.goals = await db.getAll('goals');
+      closeSheet(); render();
+      return toast('Target dihapus');
     }
     case 'add-rule': return openSheet(ruleForm(null));
     case 'edit-rule': return openSheet(ruleForm(state.recurring.find((r) => r.id === id)));
@@ -993,6 +1390,8 @@ async function onSubmit(form) {
       await saveSetting('categories', cats);
       return render();
     }
+    case 'goal': return submitGoal(form);
+    case 'goal-entry': return submitGoalEntry(form);
     case 'gold': {
       const n = L.parseQty(form.premium.value || '0');
       if (!Number.isFinite(n) || n > 100) return toast('Isi persen antara 0 dan 100');
@@ -1056,7 +1455,7 @@ function installEvents() {
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState !== 'visible') return;
     // A new day may have come while the app sat in the background.
-    if (await runRecurring()) render();
+    if ((await runRecurring()) + (await runGoalAutos())) render();
     scheduleSnapshot();
     if (pricesStale()) refreshPrices();
     updatePriceStatus();
@@ -1111,6 +1510,7 @@ async function boot() {
   await loadAll();
   if (!state.settings.categories) await saveSetting('categories', L.DEFAULT_CATEGORIES);
   await runRecurring();
+  await runGoalAutos();
   render();
   scheduleSnapshot();
   if (pricesStale()) refreshPrices();

@@ -4,8 +4,9 @@ import { balanceChanges } from './logic.js';
 
 // Kept from the app's first name: renaming it would leave the saved data behind.
 const DB_NAME = 'keuangan';
-const DB_VERSION = 1;
-export const STORES = ['assets', 'transactions', 'recurring', 'snapshots', 'settings'];
+// Version 2 added 'goals'. An upgrade only ever adds stores, so nothing saved is touched.
+const DB_VERSION = 2;
+export const STORES = ['assets', 'transactions', 'recurring', 'snapshots', 'settings', 'goals'];
 
 let dbPromise;
 
@@ -15,14 +16,20 @@ export function openDB() {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
-        for (const s of ['assets', 'transactions', 'recurring']) {
+        for (const s of ['assets', 'transactions', 'recurring', 'goals']) {
           if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' });
         }
         if (!db.objectStoreNames.contains('snapshots')) db.createObjectStore('snapshots', { keyPath: 'date' });
         if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        // A newer version of the app wants to upgrade: let it, then load it.
+        db.onversionchange = () => { db.close(); location.reload(); };
+        resolve(db);
+      };
       req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(new Error('Tutup tab aplikasi yang lain lalu buka lagi'));
     });
   }
   return dbPromise;
@@ -126,6 +133,13 @@ export function deleteAsset(id, ruleIds) {
   return run(['assets', 'recurring'], async (s) => {
     await wait(s.assets.delete(id));
     for (const r of ruleIds) await wait(s.recurring.delete(r));
+  });
+}
+
+// Saves several goals together (auto deposits of one app start).
+export function putGoals(goals) {
+  return run(['goals'], async (s) => {
+    for (const g of goals) await wait(s.goals.put(g));
   });
 }
 

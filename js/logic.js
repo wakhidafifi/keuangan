@@ -141,6 +141,128 @@ export function adminFeeRule(asset, fee, day, existing, today, id, now) {
   };
 }
 
+// ---------- savings goals ----------
+// goal: { id, name, icon, target, targetDate, startDate, mode: 'kantong' | 'rekening',
+//         assetId, entries: [{ id, date, amount, note, auto }], auto?: { amount, day,
+//         startDate, lastGenerated, active }, done }
+// A kantong goal is money earmarked inside a savings account: its entries add
+// up to what it holds, and the account's balance must cover all its kantong.
+// A rekening goal owns a whole savings account: it holds that balance.
+
+export const GOAL_PRESETS = [
+  { icon: '💍', name: 'Menikah' },
+  { icon: '🏠', name: 'DP Rumah' },
+  { icon: '🚗', name: 'Mobil' },
+  { icon: '🏍️', name: 'Motor' },
+  { icon: '🕋', name: 'Umrah' },
+  { icon: '🎓', name: 'Pendidikan' },
+  { icon: '✈️', name: 'Liburan' },
+  { icon: '🛟', name: 'Dana Darurat' },
+  { icon: '📱', name: 'Gadget' },
+  { icon: '🎯', name: '' },
+];
+
+const monthIndex = (iso) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1;
+
+// 'YYYY-MM' -> the last day of that month.
+export function endOfMonth(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return clampDate(y, m, 31);
+}
+
+export function goalSaved(goal, assets) {
+  if (goal.mode === 'rekening') return Math.max(0, assets.find((a) => a.id === goal.assetId)?.balance ?? 0);
+  return (goal.entries ?? []).reduce((s, e) => s + e.amount, 0);
+}
+
+// Monthly deposits still possible before the target month ends (at least 1 while it has not passed).
+export function monthsLeft(today, targetDate) {
+  if (targetDate < today) return 0;
+  return Math.max(1, monthIndex(targetDate) - monthIndex(today));
+}
+
+const dayNumber = (iso) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return Date.UTC(y, m - 1, d) / 86400000;
+};
+const daysBetween = (a, b) => dayNumber(b) - dayNumber(a);
+
+export function goalPlan(goal, assets, today) {
+  const saved = goalSaved(goal, assets);
+  const remaining = Math.max(0, goal.target - saved);
+  const pct = goal.target > 0 ? Math.min(1, saved / goal.target) : 0;
+  const left = monthsLeft(today, goal.targetDate);
+  const perMonth = remaining && left ? Math.ceil(remaining / left / 1000) * 1000 : 0;
+  // Where a steady saver would be today, counting from the day the goal was set.
+  const span = daysBetween(goal.startDate, goal.targetDate);
+  const elapsed = Math.min(Math.max(daysBetween(goal.startDate, today), 0), Math.max(span, 0));
+  const expected = span > 0 ? Math.round(goal.target * (elapsed / span)) : goal.target;
+  let status;
+  if (saved >= goal.target) status = 'achieved';
+  else if (goal.targetDate < today) status = 'overdue';
+  else if (saved + goal.target * 0.01 >= expected) status = 'ontrack';
+  else status = 'behind';
+  return { saved, remaining, pct, monthsLeft: left, perMonth, expected, behindBy: Math.max(0, expected - saved), status };
+}
+
+// What the open kantong goals hold inside one savings account.
+export function kantongTotal(assetId, goals, exceptGoalId = null) {
+  return goals
+    .filter((g) => g.mode === 'kantong' && !g.done && g.assetId === assetId && g.id !== exceptGoalId)
+    .reduce((s, g) => s + goalSaved(g, []), 0);
+}
+
+export function freeBalance(asset, goals, exceptGoalId = null) {
+  return (asset?.balance ?? 0) - kantongTotal(asset?.id, goals, exceptGoalId);
+}
+
+// Auto deposit settings: a new one starts tomorrow, and moving its day never
+// deposits twice in a month that already had one (as with the admin fee).
+export function goalAutoSettings(old, amount, day, today) {
+  if (!(amount > 0)) return null;
+  let startDate = old?.startDate ?? addDays(today, 1);
+  if (old && old.day !== day && old.lastGenerated) {
+    const nextMonth = `${addMonths(ymOf(old.lastGenerated), 1)}-01`;
+    if (nextMonth > startDate) startDate = nextMonth;
+  }
+  return { amount, day, startDate, lastGenerated: old?.lastGenerated ?? null, active: old?.active ?? true };
+}
+
+// Records a kantong goal's due auto deposits, each capped by what the goal
+// still needs and by the account's free balance. Returns the updated goal and
+// how many deposits were recorded or cut short.
+export function applyGoalAuto(goal, asset, goals, today, newId) {
+  const a = goal.auto;
+  if (goal.mode !== 'kantong' || goal.done || !a?.active || !(a.amount > 0)) return { goal, added: 0, short: 0 };
+  const due = occurrences({ freq: 'monthly', day: a.day, startDate: a.startDate }, a.lastGenerated, today);
+  if (!due.length) return { goal, added: 0, short: 0 };
+  const entries = [...(goal.entries ?? [])];
+  let added = 0;
+  let short = 0;
+  for (const date of due) {
+    const g = { ...goal, entries };
+    const need = goal.target - goalSaved(g, []);
+    const free = asset ? freeBalance(asset, goals.map((x) => (x.id === goal.id ? g : x))) : 0;
+    const amount = Math.min(a.amount, need, free);
+    if (need <= 0) break;
+    if (amount < a.amount) short += 1;
+    if (amount > 0) {
+      entries.push({ id: newId(), date, amount, note: 'Setoran otomatis', auto: true });
+      added += 1;
+    }
+  }
+  return { goal: { ...goal, entries, auto: { ...a, lastGenerated: due[due.length - 1] } }, added, short };
+}
+
+// The average money left over per month across the last n whole months that
+// have any transactions, or null without history.
+export function avgMonthlySurplus(transactions, today, n = 3) {
+  const current = ymOf(today);
+  const months = allMonths(transactions).filter((m) => m < current).slice(-n);
+  if (!months.length) return null;
+  return months.reduce((s, m) => s + monthSummary(transactions, m).net, 0) / months.length;
+}
+
 // ---------- transactions and balances ----------
 
 export function txEffect(tx) {

@@ -5,6 +5,7 @@ Aplikasi untuk mencatat aset (tabungan, emas, saham, kripto, lainnya), penghasil
 - **Data hanya di HP.** Semua tersimpan di IndexedDB browser dan tidak dikirim ke server mana pun.
 - **Harga otomatis:** emas dan kripto diambil dari CoinGecko saat ada internet. Yang dikirim hanya nama koin, misalnya `bitcoin`. Harga emas diambil dari Tether Gold (XAUT, 1 token = 1 troy ounce emas) lalu dihitung per gram dalam Rupiah. Selisih harga untuk emas batangan bisa diatur di **Lainnya**.
 - **Potongan admin bank:** isi potongan per bulan dan tanggalnya di tiap tabungan. Potongan tercatat otomatis sebagai pengeluaran *Biaya Admin Bank* dan mengurangi saldo, mulai sehari setelah diisi. Potongan ini juga tampil di menu Rutin.
+- **Target tabungan** (menu **Target**): menikah, DP rumah, mobil, motor, umrah, dan lain-lain. Setiap target punya jumlah, bulan target, progres, kebutuhan per bulan, status sesuai jadwal atau tertinggal, serta setoran otomatis bulanan bila mau. Uangnya bisa disimpan sebagai **kantong** di dalam tabungan yang ada (disisihkan saja, total kantong tidak boleh melebihi saldo) atau di **rekening khusus** (progres mengikuti saldo rekening itu).
 - **Harga saham diisi manual.** Sumber harga saham IDX yang gratis (Yahoo, Stooq) tidak mengizinkan diakses langsung dari browser.
 - **Ekspor Excel** (.xlsx) dengan sheet Ringkasan, Aset, Transaksi, Bulanan, Per Kategori, Rutin dan Riwayat Kekayaan.
 - **Backup dan pulihkan** lewat file .json.
