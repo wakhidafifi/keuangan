@@ -8,6 +8,7 @@ Aplikasi untuk mencatat aset (tabungan, emas, saham, kripto, lainnya), penghasil
 - **Harga saham diisi manual.** Sumber harga saham IDX yang gratis (Yahoo, Stooq) tidak mengizinkan diakses langsung dari browser.
 - **Ekspor Excel** (.xlsx) dengan sheet Ringkasan, Aset, Transaksi, Bulanan, Per Kategori, Rutin dan Riwayat Kekayaan.
 - **Backup dan pulihkan** lewat file .json.
+- **5 tema warna** (Hijau, Ungu, Biru, Emas, Grafit) di **Lainnya → Tema**, masing-masing dengan mode terang dan gelap yang mengikuti pengaturan HP.
 
 ## Memasang di HP
 

@@ -4,7 +4,7 @@ import { fetchPrices, searchCoins, POPULAR_COINS } from './prices.js';
 import { buildXlsx } from './xlsx.js';
 import { barList, monthlyBars, trendLine, installChartHandlers } from './charts.js';
 
-export const APP_VERSION = '1.2.1';
+export const APP_VERSION = '1.3.0';
 const PRICE_MAX_AGE = 15 * 60 * 1000;
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -342,11 +342,48 @@ function viewRecurring() {
     }).join('')}</ul></section>` : emptyState('Belum ada. Contoh: Gaji, setiap tanggal 1.', '', '')}`;
 }
 
+// ---------- colour themes ----------
+// The colours themselves live in css/app.css; here are the names, the swatch
+// (light and dark brand) and the status bar colour (light brand, dark background).
+
+const THEMES = [
+  { id: 'hijau', label: 'Hijau', light: '#0d6b52', dark: '#3fbf93', darkBg: '#101513' },
+  { id: 'ungu', label: 'Ungu', light: '#6b3fc8', dark: '#b79cff', darkBg: '#121018' },
+  { id: 'biru', label: 'Biru', light: '#1f5fbf', dark: '#7cb1ff', darkBg: '#0e1218' },
+  { id: 'emas', label: 'Emas', light: '#9a5a00', dark: '#f2b740', darkBg: '#15120d' },
+  { id: 'grafit', label: 'Grafit', light: '#2f3640', dark: '#d7dce2', darkBg: '#111214' },
+];
+const THEME_KEY = 'keuangan-theme';
+
+function currentTheme() {
+  let id = null;
+  try { id = localStorage.getItem(THEME_KEY); } catch { /* storage blocked */ }
+  return THEMES.find((t) => t.id === id) ?? THEMES[0];
+}
+
+function applyTheme(theme) {
+  if (theme.id === 'hijau') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', theme.id);
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+    m.setAttribute('content', m.media.includes('dark') ? theme.darkBg : theme.light);
+  });
+}
+
+function themePicker() {
+  const now = currentTheme();
+  return `<section class="card"><h2>Tema</h2><div class="themes" role="group" aria-label="Tema warna">
+    ${THEMES.map((t) => `<button data-action="set-theme" data-theme="${t.id}" aria-pressed="${t.id === now.id}">
+      <span class="swatch" style="background:linear-gradient(135deg, ${t.light} 50%, ${t.dark} 50%)"></span>${t.label}</button>`).join('')}
+  </div></section>`;
+}
+
 function viewMore() {
   const cats = categories();
   const lastBackup = state.settings.lastBackupAt;
   const chips = (kind) => cats[kind].map((c) => `<span class="chip">${esc(c)}<button data-action="del-category" data-kind="${kind}" data-name="${esc(c)}" aria-label="Hapus ${esc(c)}">×</button></span>`).join('');
   return `
+    ${themePicker()}
+
     <section class="card"><h2>Ekspor & backup</h2>
       <p class="muted">Data hanya tersimpan di HP ini. Simpan backup secara berkala, misalnya ke Google Drive, agar tidak hilang saat ganti HP atau data browser dihapus.</p>
       <div class="stack">
@@ -913,6 +950,13 @@ async function onAction(el) {
     case 'backup-json': return backupJson();
     case 'restore-json': return $('#restore-file').click();
     case 'wipe-all': return wipeAll();
+    case 'set-theme': {
+      const theme = THEMES.find((t) => t.id === el.dataset.theme) ?? THEMES[0];
+      try { localStorage.setItem(THEME_KEY, theme.id); } catch { /* storage blocked: lasts this visit */ }
+      applyTheme(theme);
+      document.querySelectorAll('[data-action=set-theme]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+      return;
+    }
     case 'check-update': {
       if (!navigator.onLine) return toast('Memeriksa update butuh internet');
       if (!swRegistration) return toast('Update hanya bisa diperiksa dari aplikasi yang terpasang (HTTPS)');
@@ -1062,6 +1106,7 @@ function registerServiceWorker() {
 }
 
 async function boot() {
+  applyTheme(currentTheme());
   installEvents();
   await loadAll();
   if (!state.settings.categories) await saveSetting('categories', L.DEFAULT_CATEGORIES);
