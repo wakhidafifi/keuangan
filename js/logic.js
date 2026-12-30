@@ -1,0 +1,285 @@
+// Pure logic: dates, recurring schedules, balances, valuations, summaries and
+// formatting. No DOM and no storage here, so Node.js can test all of it.
+
+export const GRAMS_PER_TROY_OUNCE = 31.1034768;
+
+export const ASSET_TYPES = [
+  { id: 'tabungan', label: 'Tabungan', icon: '🏦' },
+  { id: 'emas', label: 'Emas', icon: '🥇' },
+  { id: 'saham', label: 'Saham', icon: '📈' },
+  { id: 'kripto', label: 'Kripto', icon: '🪙' },
+  { id: 'lainnya', label: 'Lainnya', icon: '📦' },
+];
+
+export function assetType(id) {
+  return ASSET_TYPES.find((t) => t.id === id) ?? ASSET_TYPES[ASSET_TYPES.length - 1];
+}
+
+export const DEFAULT_CATEGORIES = {
+  expense: [
+    'Makan & Minum', 'Transportasi', 'Belanja', 'Tagihan & Utilitas', 'Rumah Tangga',
+    'Kesehatan', 'Pendidikan', 'Hiburan', 'Keluarga', 'Sedekah & Zakat', 'Cicilan', 'Lainnya',
+  ],
+  income: ['Gaji', 'Bonus', 'Usaha', 'Investasi', 'Hadiah', 'Lainnya'],
+};
+
+export const MONTHS = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+// ---------- dates (always local calendar dates as 'YYYY-MM-DD') ----------
+
+const pad = (n) => String(n).padStart(2, '0');
+
+export function toISODate(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function todayISO(now = new Date()) {
+  return toISODate(now);
+}
+
+export function ymOf(iso) {
+  return iso.slice(0, 7);
+}
+
+export function addMonths(ym, n) {
+  const [y, m] = ym.split('-').map(Number);
+  const idx = y * 12 + (m - 1) + n;
+  return `${Math.floor(idx / 12)}-${pad((idx % 12) + 1)}`;
+}
+
+export function addDays(iso, n) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + n));
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
+export function daysInMonth(y, m) {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+function clampDate(y, m, day) {
+  return `${y}-${pad(m)}-${pad(Math.min(day, daysInMonth(y, m)))}`;
+}
+
+export function isISODate(s) {
+  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && addDays(s, 0) === s;
+}
+
+// ---------- recurring schedules ----------
+// rule: { freq: 'monthly' | 'yearly', day: 1..31, month: 1..12 (yearly),
+//         startDate, endDate?, active, lastGenerated? }
+// A day past the month's end falls on its last day (31 -> 28 Feb).
+
+export function occurrences(rule, afterISO, untilISO, limit = 240) {
+  const start = rule.startDate;
+  const end = rule.endDate && rule.endDate < untilISO ? rule.endDate : untilISO;
+  if (!isISODate(start) || start > end) return [];
+  const yearly = rule.freq === 'yearly';
+  const step = yearly ? 12 : 1;
+  let [y, m] = start.split('-').map(Number);
+  if (yearly) m = rule.month;
+  const out = [];
+  while (out.length < limit) {
+    const d = clampDate(y, m, rule.day);
+    if (d > end) break;
+    if (d >= start && (!afterISO || d > afterISO)) out.push(d);
+    m += step;
+    while (m > 12) { m -= 12; y += 1; }
+  }
+  return out;
+}
+
+export function nextOccurrence(rule, afterISO) {
+  return occurrences(rule, afterISO, '9999-12-31', 1)[0] ?? null;
+}
+
+// The dates a rule still has to record, up to and including today.
+export function dueOccurrences(rule, today) {
+  if (!rule.active) return [];
+  return occurrences(rule, rule.lastGenerated ?? null, today);
+}
+
+export function scheduleText(rule) {
+  if (rule.freq === 'yearly') return `Setiap ${rule.day} ${MONTHS[rule.month - 1]}`;
+  return `Setiap tanggal ${rule.day}${rule.day > 28 ? ' (atau akhir bulan)' : ''}`;
+}
+
+// ---------- transactions and balances ----------
+
+export function txEffect(tx) {
+  return tx.kind === 'income' ? tx.amount : -tx.amount;
+}
+
+// How saving newTx in place of oldTx changes linked savings balances:
+// { assetId: delta }. Either side may be null (create / delete).
+export function balanceChanges(oldTx, newTx) {
+  const out = {};
+  if (oldTx?.assetId) out[oldTx.assetId] = (out[oldTx.assetId] ?? 0) - txEffect(oldTx);
+  if (newTx?.assetId) out[newTx.assetId] = (out[newTx.assetId] ?? 0) + txEffect(newTx);
+  for (const k of Object.keys(out)) if (out[k] === 0) delete out[k];
+  return out;
+}
+
+// ---------- valuation ----------
+// prices: { gold: { idrPerOz, at }, crypto: { [coinId]: { idr, at } }, fetchedAt }
+
+export function goldPerGram(asset, prices, premiumPct = 0) {
+  if (asset.priceMode === 'manual' && asset.manualPrice > 0) return asset.manualPrice;
+  const oz = prices?.gold?.idrPerOz;
+  if (oz > 0) return (oz / GRAMS_PER_TROY_OUNCE) * (1 + (premiumPct || 0) / 100);
+  return asset.manualPrice || 0;
+}
+
+export function unitPrice(asset, prices, premiumPct = 0) {
+  switch (asset.type) {
+    case 'emas': return goldPerGram(asset, prices, premiumPct);
+    case 'saham': return asset.price || asset.avgPrice || 0;
+    case 'kripto': return prices?.crypto?.[asset.coinId]?.idr ?? asset.lastPrice ?? 0;
+    default: return null;
+  }
+}
+
+export function quantity(asset) {
+  switch (asset.type) {
+    case 'emas': return asset.grams || 0;
+    case 'saham': return (asset.lots || 0) * 100;
+    case 'kripto': return asset.amount || 0;
+    default: return null;
+  }
+}
+
+export function assetValue(asset, prices, premiumPct = 0) {
+  switch (asset.type) {
+    case 'tabungan': return asset.balance || 0;
+    case 'emas':
+    case 'saham':
+    case 'kripto': return quantity(asset) * unitPrice(asset, prices, premiumPct);
+    default: return asset.value || 0;
+  }
+}
+
+// What was paid for the asset, when known.
+export function assetCost(asset) {
+  if (asset.type === 'saham') return asset.avgPrice > 0 ? quantity(asset) * asset.avgPrice : null;
+  if (asset.type === 'emas' || asset.type === 'kripto') return asset.cost > 0 ? asset.cost : null;
+  return null;
+}
+
+export function netWorth(assets, prices, premiumPct = 0) {
+  const sums = new Map();
+  let total = 0;
+  for (const a of assets) {
+    const v = assetValue(a, prices, premiumPct);
+    total += v;
+    sums.set(a.type, (sums.get(a.type) ?? 0) + v);
+  }
+  const byType = ASSET_TYPES.filter((t) => sums.has(t.id)).map((t) => ({ type: t.id, label: t.label, value: sums.get(t.id) }));
+  return { total, byType };
+}
+
+// ---------- summaries ----------
+
+export function monthSummary(transactions, ym) {
+  let income = 0;
+  let expense = 0;
+  const cats = new Map();
+  for (const t of transactions) {
+    if (!t.date.startsWith(ym)) continue;
+    if (t.kind === 'income') income += t.amount;
+    else {
+      expense += t.amount;
+      cats.set(t.category, (cats.get(t.category) ?? 0) + t.amount);
+    }
+  }
+  const byCategory = [...cats].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
+  return { income, expense, net: income - expense, byCategory };
+}
+
+export function monthlySeries(transactions, endYm, n) {
+  const out = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const ym = addMonths(endYm, -i);
+    const s = monthSummary(transactions, ym);
+    out.push({ ym, income: s.income, expense: s.expense });
+  }
+  return out;
+}
+
+export function allMonths(transactions) {
+  return [...new Set(transactions.map((t) => ymOf(t.date)))].sort();
+}
+
+// ---------- parsing user input ----------
+
+// Rupiah amounts: whole numbers; dots and other separators are ignored.
+export function parseMoney(str) {
+  const digits = String(str ?? '').replace(/\D/g, '');
+  return digits ? Number(digits) : NaN;
+}
+
+// Quantities (grams, coins, lots): "1,5", "1.5" and "1.234,5" all work.
+export function parseQty(str) {
+  let s = String(str ?? '').trim().replace(/\s/g, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  if (!/^\d*\.?\d+$/.test(s) && !/^\d+\.$/.test(s)) return NaN;
+  return Number(s);
+}
+
+// ---------- formatting ----------
+
+const idr = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
+const idrCompact = new Intl.NumberFormat('id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+
+export function fmtIDR(n) {
+  return idr.format(Math.round(n || 0)).replace(/\u00a0/g, ' ');
+}
+
+export function fmtCompact(n) {
+  return idrCompact.format(n || 0).replace(/\u00a0/g, ' ');
+}
+
+export function fmtSignedIDR(n) {
+  if (!n) return fmtIDR(0);
+  return (n > 0 ? '+' : '−') + fmtIDR(Math.abs(n));
+}
+
+export function fmtQty(n, maxFrac = 8) {
+  return new Intl.NumberFormat('id-ID', { maximumFractionDigits: maxFrac }).format(n || 0);
+}
+
+export function fmtMoneyInput(n) {
+  return Number.isFinite(n) && n !== '' ? new Intl.NumberFormat('id-ID').format(n) : '';
+}
+
+export function fmtDate(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d} ${MONTHS_SHORT[m - 1]} ${y}`;
+}
+
+export function fmtDateShort(iso) {
+  const [, m, d] = iso.split('-').map(Number);
+  return `${d} ${MONTHS_SHORT[m - 1]}`;
+}
+
+export function fmtMonth(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return `${MONTHS[m - 1]} ${y}`;
+}
+
+export function fmtMonthShort(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return `${MONTHS_SHORT[m - 1]} ${String(y).slice(2)}`;
+}
+
+export function fmtAgo(ms, now = Date.now()) {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 60) return 'baru saja';
+  if (s < 3600) return `${Math.floor(s / 60)} mnt lalu`;
+  if (s < 86400) return `${Math.floor(s / 3600)} jam lalu`;
+  return `${Math.floor(s / 86400)} hari lalu`;
+}

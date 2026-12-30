@@ -1,0 +1,51 @@
+# Keuangan Pribadi
+
+Aplikasi untuk mencatat aset (tabungan, emas, saham, kripto, lainnya), penghasilan dan pengeluaran rutin, serta pengeluaran harian. Bentuknya PWA, yaitu aplikasi web yang dipasang ke layar utama HP. Aplikasi ini bisa dipakai tanpa internet.
+
+- **Data hanya di HP.** Semua tersimpan di IndexedDB browser dan tidak dikirim ke server mana pun.
+- **Harga otomatis:** emas dan kripto diambil dari CoinGecko saat ada internet. Yang dikirim hanya nama koin, misalnya `bitcoin`. Harga emas diambil dari Tether Gold (XAUT, 1 token = 1 troy ounce emas) lalu dihitung per gram dalam Rupiah. Selisih harga untuk emas batangan bisa diatur di **Lainnya**.
+- **Harga saham diisi manual.** Sumber harga saham IDX yang gratis (Yahoo, Stooq) tidak mengizinkan diakses langsung dari browser.
+- **Ekspor Excel** (.xlsx) dengan sheet Ringkasan, Aset, Transaksi, Bulanan, Per Kategori, Rutin dan Riwayat Kekayaan.
+- **Backup dan pulihkan** lewat file .json.
+
+## Memasang di HP
+
+Agar bisa dipasang dan dipakai offline, aplikasi harus dibuka lewat **HTTPS**. Cara termudah dan gratis:
+
+**GitHub Pages**
+1. Buat repository baru di GitHub, misalnya `keuangan`.
+2. Upload isi folder ini: `index.html`, `manifest.webmanifest`, `sw.js`, serta folder `css/`, `js/` dan `icons/`.
+3. Buka **Settings → Pages**, pilih **Deploy from a branch**, branch `main`, folder `/ (root)`.
+4. Setelah sekitar satu menit, alamatnya muncul, misalnya `https://namaanda.github.io/keuangan/`.
+
+**Netlify Drop** (tanpa akun GitHub): buka app.netlify.com/drop lalu seret folder ini ke halamannya.
+
+Di Galaxy S25 Ultra:
+1. Buka alamat tadi di **Chrome** atau **Samsung Internet**.
+2. Pilih menu ⋮ → **Tambahkan ke layar utama** (di Samsung Internet: ≡ → **Tambahkan halaman ke** → **Layar Utama**).
+3. Buka aplikasi dari ikon di layar utama. Mulai saat ini aplikasi bisa dipakai tanpa internet.
+
+> Data tersimpan per alamat dan per browser. Kalau alamatnya diganti atau data browser dihapus, isinya hilang. Karena itu, simpan backup secara berkala lewat **Lainnya → Backup data**.
+
+Kode di repository publik hanya berisi aplikasinya. Data keuangan Anda tidak pernah ikut ter-upload.
+
+## Mencoba di PC
+
+```bash
+node tools/serve.mjs      # http://localhost:8080
+npm test                  # tes logika dan ekspor Excel
+node tools/make-icons.mjs # membuat ulang ikon
+```
+
+`serve.mjs` juga mencetak alamat LAN, sehingga aplikasi bisa dicoba dari HP di Wi-Fi yang sama. Lewat HTTP biasa seperti ini, aplikasi belum bisa dipasang atau dipakai offline.
+
+## Mengubah aplikasi
+
+- Tidak ada build dan tidak ada dependensi: cukup HTML, CSS dan JavaScript modul biasa.
+- `js/logic.js` berisi semua logika murni (jadwal rutin, saldo, nilai aset, ringkasan, format angka) dan dites oleh `test/`.
+- `js/db.js` mengurus penyimpanan. Setiap transaksi yang dikaitkan ke tabungan mengubah saldonya dalam satu transaksi database.
+- **Setiap kali mengubah file apa pun, naikkan `VERSION` di `sw.js`.** Kalau tidak, HP tetap memakai versi lama dari cache. Setelah versi baru di-upload, aplikasi menampilkan "Versi baru tersedia".
+
+## Cara kerja transaksi rutin
+
+Sebuah transaksi rutin (misalnya Gaji, setiap tanggal 1) dicatat otomatis saat aplikasi dibuka pada atau setelah tanggalnya. Kalau aplikasi beberapa bulan tidak dibuka, semua tanggal yang terlewat ikut dicatat. Tanggal 29–31 jatuh di akhir bulan pada bulan yang lebih pendek. Menghapus transaksi hasil rutin tidak membuatnya dicatat ulang. Menjeda lalu mengaktifkan lagi tidak mencatat bulan-bulan selama dijeda.
